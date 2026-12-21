@@ -1,4 +1,4 @@
-const cacheName='ledgerly-'+self.registration.scope+'-8'
+const cacheName='ledgerly-'+self.registration.scope+'-9'
 const files=['./','./index.html','./style.css','./app.mjs','./core.mjs','./mark.svg','./manifest.webmanifest','./192.png','./512.png']
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(files.map(url=>new Request(url,{cache:'reload'}))))))
 self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()))
