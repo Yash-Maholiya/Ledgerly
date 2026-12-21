@@ -1,0 +1,256 @@
+import {key,money,validate,totals,statement,csv,parse,readLines} from './core.mjs'
+const $=s=>document.querySelector(s), modal=$('dialog'), db=localStorage
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const paths={Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',Transactions:'M3 7h17l-4-4 M21 17H4l4 4',Customers:'M15 21v-2a6 5 0 0 0-12 0v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4q6 3 0 7 M18 15q4 1 3 6',Statements:'M5 2h10l4 4v16H5z M9 10h6M9 14h6M9 18h4',Scan:'M3 8V4h5M16 4h5v4M3 16v4h5M16 20h5v-4M3 12h18',Import:'M12 16V3m-5 5 5-5 5 5M3 15v6h18v-6',Settings:'M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z',date:'M3 5h18v16H3zM3 10h18M7 3v4M17 3v4',plus:'M12 5v14M5 12h14',down:'M6 9l6 6 6-6',Credit:'M18 6 6 18M6 7v11h11',Debit:'M6 18 18 6M7 6h11v11',next:'M4 12h16m-6-6 6 6-6 6',close:'M6 6l12 12M18 6 6 18',menu:'M3 5h18M3 12h18M3 19h18',print:'M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z',wallet:'M20 8V5H4v15h16v-5M21 10h-7v5h7z',share:'M12 15V2M7 7l5-5 5 5M4 12v9h16v-9'}
+const icon=k=>`<svg class="icon" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`
+const day=(n=0,d=new Date())=>{d=new Date(d);d.setDate(d.getDate()+n);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
+const fmt=(s,y=true)=>new Date(s+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:y?'numeric':undefined})
+const cash=n=>(n<0?'\u2212':'')+'\u20b9'+(Math.abs(n)/100).toLocaleString('en-IN',{minimumFractionDigits:n%100?2:0,maximumFractionDigits:2})
+const types=['Credit','Debit'],pages=['Overview','Transactions','Customers','Statements']
+const sample=['Aarav Traders','Mehta & Sons','Priya Sharma','Kaveri Textiles','Rohan Gupta','Nova Supplies','Anita Patel','Sunrise Stores']
+function examples(){
+ return Array.from({length:56},(_,i)=>({name:sample[(i*5+Math.floor(i/7))%8],date:day(-Math.floor(i/2)),amount:(15+(i*37+i*i*11)%108)*10000,type:i%5<3?'Credit':'Debit',note:['UPI payment','Invoice settlement','Bank transfer','Cash payment'][i%4],id:'demo'+i})).reverse()
+}
+let demo=db.ledgerlyBook!=='personal',rows=[],raw,page='Overview',start=day(-29),end=day(),customer='',query='',kind='',offset=0
+const book=()=>demo?'ledgerly.sample':'ledgerly.personal'
+function load(){raw=db.getItem(book());rows=raw?JSON.parse(raw):demo?examples():[]}
+load()
+function persist(data){
+ totals(data)
+ if(raw!==db.getItem(book()))throw Error('Ledger changed in another window. Reload before saving.')
+ const next=JSON.stringify(data)
+ db.setItem(book(),next);raw=next;rows=data
+}
+const names=()=>[...new Map(rows.map(r=>[key(r.name),r.name])).values()].sort()
+const options=(list,val)=>list.map(v=>`<option ${v===val?'selected':''}>${esc(v)}</option>`).join('')
+const btn=(action,label,i='',cls='')=>`<button class="${cls}" data-a="${action}">${i?icon(i):''}${label}</button>`
+function open(title,html){
+ modal.innerHTML=`<div class="line"><h2>${title}</h2>${btn('close','','close','plain')}</div>${html}<p id="error" role="alert"></p>`
+ if(!modal.open)modal.showModal()
+ modal.scrollTop=0
+}
+const avatar=n=>`<b class="avatar a${n.charCodeAt(0)%5}">${esc(n.split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase())}</b>`
+const range=()=>start?fmt(start,start.slice(0,4)!==end.slice(0,4))+' \u2013 '+fmt(end):'All dates'
+function render(){
+ document.body.dataset.theme=db.theme||'Light'
+ document.body.dataset.layout=db.layout||'Comfortable'
+ const s=statement(rows,start,end,customer)
+ $('#app').innerHTML=`<aside><div class="brand"><img src="mark.svg" width="36">Ledgerly</div>
+ ${btn('book',(demo?'Sample ledger':'My ledger')+icon('down'),'wallet','book')}
+ <small>WORKSPACE</small>${pages.map(p=>btn(p,p,p,p===page?'active':'')).join('')}
+ <small>CAPTURE</small>${btn('Scan','Scan records','Scan')}${btn('Import','Import data','Import')}
+ <footer>${btn('Settings','Appearance','Settings')}<div class="local"><i></i> Stored on this device</div></footer></aside>
+ <main><header><div class="line">${btn('menu','','menu','mobile')}<h1>${page}</h1></div><div class="actions">${btn('dates',range()+icon('down'),'date')}${btn('Scan','Scan','Scan')}${btn('add','Add transaction','plus','primary')}</div></header>
+ ${demo?`<div class="notice">Exploring sample data ${btn('switch','Use my ledger \u2192','','link')}</div>`:''}
+ ${page==='Overview'?overview(s):page==='Customers'?customers(s):page==='Statements'?report(s):transactions(s)}
+ </main><datalist id="names">${options(names())}</datalist>`
+}
+function cards(s){
+ return `<div class="cards">${['Net balance',...types].map((t,i)=>`<article class="card ${i?t:'hero'}"><div class="line"><span>${i?'Total '+t.toLowerCase()+'s':t}</span><b class="symbol">${icon(i?t:'wallet')}</b></div><strong>${cash(i?s[t]:s.net)}</strong><span>${i?s.items.filter(r=>r.type===t).length+' transactions':'Credits \u2212 debits in period'}</span></article>`).join('')}</div>`
+}
+function chart(s){
+ const first=start||s.items[0]?.date||day(),last=end||s.items.at(-1)?.date||day()
+ const count=1+(Date.parse(last)-Date.parse(first))/86400000,n=Math.min(7,count)
+ const groups=Array.from({length:n},(_,i)=>({label:fmt(day(Math.ceil(i*count/n),first+'T12:00'),false),Credit:0,Debit:0}))
+ for(const r of s.items)groups[Math.floor((Date.parse(r.date)-Date.parse(first))/86400000*n/count)][r.type]+=r.amount
+ const max=Math.max(400,...groups.flatMap(g=>types.map(t=>g[t]))),unit=10**Math.floor(Math.log10(max/4)),top=Math.ceil(max/4/unit)*4*unit
+ return `<article><div class="line"><h2>Cash flow</h2><div class="legend"><i></i>Credit<i></i>Debit</div></div><div class="chart">
+ ${[4,3,2,1,0].map(i=>`<div class="gridline" style="top:${100-i*25}%"><span>${(top*i/400).toLocaleString('en-IN',{notation:'compact',maximumFractionDigits:1})}</span></div>`).join('')}
+ ${groups.map(g=>`<div class="pair" title="${g.label} \u00b7 Credit ${cash(g.Credit)} \u00b7 Debit ${cash(g.Debit)}">${types.map(t=>`<div style="height:${100*g[t]/top}%"></div>`).join('')}<span>${g.label}</span></div>`).join('')}</div></article>`
+}
+function people(s){
+ const map=new Map()
+ for(const r of s.items){const k=key(r.name);if(!map.has(k))map.set(k,[]);map.get(k).push(r)}
+ return [...map.values()].map(a=>({name:a.at(-1).name,...totals(a),count:a.length})).sort((a,b)=>b.Credit+b.Debit-a.Credit-a.Debit)
+}
+function person(p,full=false){
+ return `<button class="person" data-person="${esc(p.name)}">${avatar(p.name)}<span>${esc(p.name)}<em>${p.count} transactions</em></span>${full?`<span class="extra">${cash(p.Credit)} Cr \u00b7 ${cash(p.Debit)} Dr</span>`:''}<b class="${p.net<0?'red':'green'}">${cash(p.net)}</b></button>`
+}
+const empty='<p class="empty">No records in this period. Add a transaction or change the dates.</p>'
+function overview(s){
+ return cards(s)+`<div class="split">${chart(s)}<article><div class="line"><h2>Top customers</h2>${btn('Customers','View all','','link')}</div>${people(s).slice(0,4).map(p=>person(p)).join('')||empty}</article></div>
+ <article><div class="line"><h2>Recent transactions</h2>${btn('Transactions','View all '+icon('next'),'','link')}</div>${table([...s.items].reverse().slice(0,5))}</article>`
+}
+function table(a,print=false){
+ return a.length?`<table><thead><tr><th>Customer</th><th>Date</th><th>Note</th><th>Type</th><th>Amount</th></tr></thead><tbody>${a.map(r=>`<tr ${print?'':'data-edit="'+esc(r.id)+'"'}><td><div>${print?'':avatar(r.name)}${esc(r.name)}</div></td><td>${fmt(r.date)}</td><td>${esc(r.note)||'\u2014'}</td><td><b class="tag ${r.type}">${r.type}</b></td><td>${cash(r.amount)}</td></tr>`).join('')}</tbody></table>`:empty
+}
+function customers(s){
+ return `<article><h2>Customer balances</h2><p>Select a customer to view their statement.</p><input id="search" placeholder="Search customers" value="${esc(query)}">${people(s).filter(p=>key(p.name).includes(key(query))).map(p=>person(p,true)).join('')||empty}</article>`
+}
+function transactions(s){
+ const a=s.items.filter(r=>(!kind||r.type===kind)&&key(r.name+' '+r.note).includes(key(query))).reverse()
+ return `<article><div class="actions"><input id="search" placeholder="Search customer or note" value="${esc(query)}"><select id="kind"><option value="">All types</option>${options(types,kind)}</select>${btn('Import','Import','Import')}</div>${table(a.slice(offset,offset+50))}<div class="actions">${offset?btn('prev','Previous'):''}${a.length} results ${a.length>offset+50?btn('next','Next'):''}</div></article>`
+}
+function report(s){
+ return `<div class="actions"><select id="customer"><option value="">All customers</option>${options(names(),customer)}</select>${btn('print','Print / PDF','print')}${btn('export','Export CSV')}${btn('share','Share','share')}${customer?btn('rename','Rename customer'):''}</div><article id="statement"><h2>${demo?'Sample ledger \u00b7 ':''}${esc(customer||'All customers')}</h2><p>${range()}</p><div class="summary">${['opening','Credit','Debit','closing'].map(k=>`<div>${k}<b>${cash(s[k])}</b></div>`).join('')}</div>${table(s.items,true)}</article>`
+}
+let drafts=[],editing=false
+function review(a,edit=false){
+ drafts=a;editing=edit
+ open(edit?'Edit transaction':a.length===1?'Review transaction':'Review transactions',`<p>${demo?'Sample ledger \u00b7 ':''}Credit adds money. Debit subtracts it. Check every field before saving.</p><div id="drafts"></div><div class="actions">${edit?btn('delete','Delete','','red'):btn('more','Add row','plus')}${btn('save','Save transactions','','primary')}</div>`)
+ draw()
+}
+function draw(){
+ $('#drafts').innerHTML=drafts.map((r,i)=>`<div class="draft" data-index="${i}"><label>Customer<input list="names" name="name" value="${esc(r.name)}"></label><label>Date<input type="date" name="date" value="${esc(r.date)}"></label><label>Type<select name="type"><option value="">Choose</option>${options(types,r.type)}</select></label><label>Amount (\u20b9)<input name="value" inputmode="decimal" value="${esc(r.value)}"></label><label>Note<input name="note" value="${esc(r.note)}"></label>${drafts.length>1?btn('remove','','close'):''}</div>`).join('')
+}
+const blank=()=>({date:day(),type:'Credit',name:customer,value:'',note:''})
+function save(){
+ const known=new Set(rows.map(r=>r.id)),out=[]
+ let skipped=0
+ for(const d of drafts){
+ const r=validate({id:d.id||crypto.randomUUID(),date:d.date,name:d.name.trim().replace(/\s+/g,' '),type:d.type,amount:money(d.value),note:d.note.trim()})
+ if(!editing&&known.has(r.id)){
+ const old=rows.find(a=>a.id===r.id)||out.find(a=>a.id===r.id)
+ if(Object.keys(r).some(k=>old[k]!==r[k]))throw Error('An entry with this ID has different details. Resolve the conflicting entry before importing.')
+ skipped++;continue
+ }
+ out.push(r);known.add(r.id)
+ }
+ persist(editing?rows.map(r=>r.id===out[0].id?out[0]:r):rows.concat(out))
+ modal.close();if(skipped)alert(skipped+' identical records skipped.')
+ if(page==='Statements'&&customer&&!names().includes(customer))customer=''
+ if(out.some(r=>r.date<start||end&&r.date>end)){start=end=''}
+ query=kind='';offset=0;render()
+}
+function scan(){
+ open('Scan records',`<p>Photograph a page or choose an image. Include a name and amount on each line.</p><div class="actions"><label class="button">Camera<input hidden type="file" accept="image/*" capture="environment" id="camera"></label><label class="button">Choose photo<input hidden type="file" accept="image/*" id="photo"></label></div><div id="crop" hidden><p>Choose a type, then drag a box around its rows. You can mark one or both types.</p><div class="actions"><select id="region">${options(types)}</select>${btn('clear','Clear selected box')}<input id="scanDate" type="date" value="${day()}"></div><canvas></canvas><div class="actions">${btn('extract','Read selected areas','Scan','primary')}${btn('manual','Enter manually')}</div><p id="status">English printed text \u00b7 Internet required to load OCR. Recognition runs on this device.</p></div>`)
+}
+let photo,boxes={}
+async function picture(file){
+ const img=await createImageBitmap(file),c=$('canvas'),ctx=c.getContext('2d')
+ const scale=Math.min(1,2600/Math.max(img.width,img.height))
+ c.width=img.width*scale;c.height=img.height*scale;photo=img;boxes={}
+ $('#crop').hidden=false
+ function paint(){
+ ctx.drawImage(img,0,0,c.width,c.height)
+ for(const [k,b] of Object.entries(boxes)){
+ ctx.strokeStyle=k==='Credit'?'#009873':'#ed572d';ctx.lineWidth=3*c.width/c.clientWidth
+ ctx.fillStyle=ctx.strokeStyle+'33';ctx.fillRect(...b);ctx.strokeRect(...b)
+ }
+ }
+ paint()
+ const point=e=>{const r=c.getBoundingClientRect();return [Math.max(0,Math.min(c.width,(e.clientX-r.left)*c.width/r.width)),Math.max(0,Math.min(c.height,(e.clientY-r.top)*c.height/r.height))]}
+ let origin
+ c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);origin=point(e)}
+ c.onpointermove=e=>{if(!origin)return;const [x,y]=point(e),[a,b]=origin;boxes[$('#region').value]=[Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)];paint()}
+ c.onpointerup=c.onpointercancel=()=>origin=null
+ $('[data-a=clear]').onclick=()=>{delete boxes[$('#region').value];paint()}
+}
+let loader
+function ocr(){
+ if(!loader)loader=new Promise((resolve,reject)=>{
+ const script=document.createElement('script')
+ script.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'
+ script.onload=()=>resolve(window.Tesseract)
+ script.onerror=()=>{loader=null;reject(Error('Could not load OCR. Connect to the internet or enter manually.'))}
+ document.head.append(script)
+ })
+ return loader
+}
+async function extract(button){
+ const regions=Object.entries(boxes),c=$('canvas'),date=$('#scanDate').value,img=photo,status=$('#status')
+ if(!regions.length||regions.some(([,b])=>b[2]<8||b[3]<8))throw Error('Draw a larger box around the records.')
+ const output=[];button.disabled=true
+ let worker
+ try{
+ status.textContent='Loading OCR\u2026'
+ const lib=await ocr()
+ worker=await lib.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',logger:m=>status.textContent=m.status+' '+Math.round(m.progress*100)+'%'})
+ for(const [type,[x,y,w,h]] of regions){
+ const box=document.createElement('canvas'),k=img.width/c.width
+ box.width=w;box.height=h;box.getContext('2d').drawImage(img,x*k,y*k,w*k,h*k,0,0,w,h)
+ const {data}=await worker.recognize(box)
+ output.push(...readLines(data.text,type,date))
+ }
+ if(!output.length)throw Error('No lines found. Try a clearer photo or another selection.')
+ if(modal.open&&c.isConnected)review(output)
+ }finally{button.disabled=false;status.textContent='';if(worker)await worker.terminate()}
+}
+async function send(share){
+ const a=statement(rows,start,end,customer).items
+ if(!a.length)throw Error('No transactions in this period.')
+ const data='\uFEFF'+csv(a),filename='Ledgerly-'+(start||'all')+'-'+(end||day())+'.csv'
+ if(window.LedgerAndroid)return LedgerAndroid.exportCSV(data,share)
+ const file=new File([data],filename,{type:'text/csv'})
+ if(share&&navigator.canShare?.({files:[file]}))return navigator.share({files:[file]})
+ if(share)alert('File sharing is unavailable here. Attach the downloaded CSV to your message.')
+ const link=document.createElement('a');link.href=URL.createObjectURL(file);link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
+function fail(e){
+ if(e.name==='AbortError')return
+ if(modal.open&&$('#error'))$('#error').textContent=e.message
+ else alert(e.message)
+}
+document.oninput=e=>{
+ const t=e.target
+ if(t.closest('.draft'))drafts[t.closest('.draft').dataset.index][t.name]=t.value
+ if(t.id==='search'){query=t.value;offset=0;const pos=t.selectionStart;render();$('#search').focus();$('#search').setSelectionRange(pos,pos)}
+}
+document.onchange=async e=>{
+ const t=e.target
+ if(t.closest('.draft'))drafts[t.closest('.draft').dataset.index][t.name]=t.value
+ try{
+ if(t.files?.length){
+ if(t.id==='file')review(parse(await t.files[0].text()))
+ else await picture(t.files[0])
+ return
+ }
+ if(t.id==='customer')customer=t.value
+ else if(t.id==='kind'){kind=t.value;offset=0}
+ else if(['theme','layout'].includes(t.id))db[t.id]=t.value
+ else return
+ render()
+ }catch(e){fail(e)}
+}
+document.onclick=async e=>{
+ const t=e.target.closest('[data-a],[data-person],[data-edit]')
+ if(!t){if(!e.target.closest('aside'))document.body.classList.remove('show');return}
+ const a=t.dataset.a
+ document.body.classList.toggle('show',a==='menu'&&!document.body.classList.contains('show'))
+ try{
+ if(t.hasAttribute('data-person')){customer=t.dataset.person;page='Statements'}
+ else if(t.hasAttribute('data-edit')){
+ const r=rows.find(x=>x.id===t.dataset.edit)
+ return review([{...r,value:(r.amount/100).toFixed(2)}],true)
+ }
+ else if(pages.includes(a)){page=a;customer=query=kind='';offset=0}
+ else switch(a){
+ case 'book':return open('Choose ledger',`<p>Sample records and personal records stay separate. Data is local to this device and browser. Export all dates regularly for backup.</p>${btn('switch',demo?'Use my ledger':'Explore sample ledger','','primary')}`)
+ case 'switch':demo=!demo;db.ledgerlyBook=demo?'demo':'personal';load();page='Overview';customer=query=kind=start=end='';offset=0;break
+ case 'Settings':return open('Appearance',`<label>Theme<select id="theme">${options(['Light','Balanced','Dark'],db.theme)}</select></label><label>Layout<select id="layout">${options(['Comfortable','Compact','Wide'],db.layout)}</select></label>`)
+ case 'dates':return open('Statement period',`<div class="actions">${btn('all','All dates')}${btn('month','This month')}${btn('last','Last 30 days')}</div><label>From<input type="date" id="from" value="${start}"></label><label>Through<input type="date" id="to" value="${end}"></label>${btn('apply','Apply dates','','primary')}`)
+ case 'all':start=end='';offset=0;break
+ case 'month':start=day().slice(0,8)+'01';end=day();offset=0;break
+ case 'last':start=day(-29);end=day();offset=0;break
+ case 'apply':{
+ const f=$('#from').value,l=$('#to').value
+ if(!f||!l||f>l)throw Error('Select a valid start and end date.')
+ start=f;end=l;offset=0;break}
+ case 'rename':return open('Rename customer',`<p>Change the name on every transaction for ${esc(customer)}, including dates outside this statement.</p><label>Customer name<input id="newName" value="${esc(customer)}"></label>${btn('renameSave','Save name','','primary')}`)
+ case 'renameSave':{
+ const name=$('#newName').value.trim().replace(/\s+/g,' ')
+ if(!name)throw Error('Enter a name.')
+ if(key(name)!==key(customer)&&names().some(n=>key(n)===key(name))&&!confirm('Merge both customer histories?'))return
+ persist(rows.map(r=>key(r.name)===key(customer)?{...r,name}:r));customer=name;break}
+ case 'add':return review([blank()])
+ case 'more':drafts.push(blank());return draw()
+ case 'remove':drafts.splice(t.closest('.draft').dataset.index,1);return draw()
+ case 'save':return save()
+ case 'delete':if(!confirm('Delete this transaction?'))return;persist(rows.filter(r=>r.id!==drafts[0].id));offset=0;break
+ case 'prev':offset-=50;break
+ case 'next':offset+=50;break
+ case 'Scan':return scan()
+ case 'extract':return await extract(t)
+ case 'manual':return review(Object.keys(boxes).length?Object.keys(boxes).map(type=>({...blank(),type,date:$('#scanDate').value})):[blank()])
+ case 'Import':return open('Import CSV',`<p>Use Date, Customer, Type, Amount and optional Note. Dates use YYYY-MM-DD. Separate Credit and Debit columns also work.</p><p>Keep the ID column when sharing between devices to skip identical entries. Files without IDs create new records.</p><input type="file" id="file" accept=".csv,text/csv">`)
+ case 'print':if(window.LedgerAndroid)LedgerAndroid.printPage();else window.print();return
+ case 'export':case 'share':return await send(a==='share')
+ case 'close':return modal.close()
+ default:return
+ }
+ modal.close();render()
+ }catch(e){fail(e)}
+}
+render()
+
+if(location.protocol==='https:'&&!window.LedgerAndroid&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
