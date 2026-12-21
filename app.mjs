@@ -40,7 +40,7 @@ function render(){
  <small>WORKSPACE</small>${pages.map(p=>btn(p,p,p,p===page?'active':'')).join('')}
  <small>CAPTURE</small>${btn('Scan','Scan records','Scan')}${btn('Import','Import data','Import')}
  <footer>${btn('Settings','Appearance','Settings')}<div class="local"><i></i> Stored on this device</div></footer></aside>
- <main><header><div class="line">${btn('menu','','menu','mobile')}<h1>${page}</h1></div><div class="actions">${btn('dates',range()+icon('down'),'date')}${btn('Scan','Scan','Scan')}${btn('add','Add transaction','plus','primary')}</div></header>
+ <main><header><div class="line">${btn('menu','','menu','mobile')}<h1>${page}</h1></div><div class="actions">${btn('dates',range()+icon('down'),'date')}${btn('Scan','Scan','Scan')}${btn('batch','Bulk entry','Transactions')}${btn('add','Add transaction','plus','primary')}</div></header>
  ${demo?`<div class="notice">Exploring sample data ${btn('switch','Use my ledger \u2192','','link')}</div>`:''}
  ${page==='Overview'?overview(s):page==='Customers'?customers(s):page==='Statements'?report(s):transactions(s)}
  </main><datalist id="names">${options(names())}</datalist>`
@@ -85,20 +85,56 @@ function report(s){
  return `<div class="actions"><select id="customer"><option value="">All customers</option>${options(names(),customer)}</select>${btn('print','Print / PDF','print')}${btn('export','Export CSV')}${btn('share','Share','share')}${customer?btn('rename','Rename customer'):''}</div><article id="statement"><h2>${demo?'Sample ledger \u00b7 ':''}${esc(customer||'All customers')}</h2><p>${range()}</p><div class="summary">${['opening','Credit','Debit','closing'].map(k=>`<div>${k}<b>${cash(s[k])}</b></div>`).join('')}</div>${table(s.items,true)}</article>`
 }
 let drafts=[],editing=false
+
+function emptyRow(d){return d.manual&&!d.name.trim()&&!d.value.trim()&&!d.note.trim()}
+function record(d){
+ return validate({id:d.id||'preview',date:d.date,name:d.name.trim().replace(/\s+/g,' '),type:d.type,amount:money(d.value),note:d.note.trim()})
+}
+function preview(){
+ const box=$('#preview')
+ if(!box)return
+ const ready=[]
+ let invalid=0
+ for(const d of drafts){
+  if(emptyRow(d))continue
+  try{ready.push(record(d))}catch{invalid++}
+ }
+ const sum=totals(ready),count=new Set(ready.map(d=>key(d.name))).size
+ box.textContent=ready.length+' ready \u00b7 '+count+' customer'+(count===1?'':'s')+' \u00b7 Credit '+cash(sum.Credit)+' \u00b7 Debit '+cash(sum.Debit)+' \u00b7 Net '+cash(sum.net)+(invalid?' \u00b7 '+invalid+' incomplete':'')
+}
+function pasteRows(){
+ const lines=$('#sheet').value.split(/\r?\n/).filter(s=>s.trim())
+ if(!lines.length)throw Error('Paste at least one row.')
+ const added=lines.map((line,i)=>{
+  const parts=line.split('\t').map(s=>s.trim())
+  const [name,kind,value,date,note='']=parts
+  const type=types.find(t=>key(t)===key(kind||''))
+  const d={name,type,value,date:date||day(),note}
+  if(parts.length<3||parts.length>5||!type)throw Error('Check pasted row '+(i+1)+'. Use separate columns for Customer, Type and Amount.')
+  try{record(d)}catch{throw Error('Check the name, amount or YYYY-MM-DD date on pasted row '+(i+1))}
+  return d
+ })
+ drafts=drafts.filter(d=>!emptyRow(d)).concat(added)
+ $('#sheet').value='';$('#pasteBox').open=false;$('#error').textContent='';draw()
+}
 function review(a,edit=false){
  drafts=a;editing=edit
- open(edit?'Edit transaction':a.length===1?'Review transaction':'Review transactions',`<p>${demo?'Sample ledger \u00b7 ':''}Credit adds money. Debit subtracts it. Check every field before saving.</p><div id="drafts"></div><div class="actions">${edit?btn('delete','Delete','','red'):btn('more','Add row','plus')}${btn('save','Save transactions','','primary')}</div>`)
+ open(edit?'Edit transaction':a.length===1?'Review transaction':'Bulk entry',`<p>${demo?'Sample ledger \u00b7 ':''}Credit adds money. Debit subtracts it. Check every field before saving.</p>${edit?'':`<details id="pasteBox"><summary>Paste from Excel or Google Sheets</summary><p>Copy rows without headings in this order. Customer, Credit or Debit, Amount, optional Date (YYYY-MM-DD) and Note. Missing dates use today.</p><textarea id="sheet" rows="4" aria-label="Spreadsheet rows" placeholder="Maya Traders&#9;Credit&#9;1250&#10;Rahul&#9;Debit&#9;500"></textarea><button data-a="pasteRows">Review pasted rows</button></details>`}<div id="drafts"></div><div class="stick"><div id="preview" aria-live="polite"></div><div class="actions">${edit?btn('delete','Delete','','red'):btn('more','Add row','plus')}${btn('save',edit?'Save changes':'Save all transactions','','primary')}</div></div>`)
  draw()
 }
 function draw(){
  $('#drafts').innerHTML=drafts.map((r,i)=>`<div class="draft" data-index="${i}"><label>Customer<input list="names" name="name" value="${esc(r.name)}"></label><label>Date<input type="date" name="date" value="${esc(r.date)}"></label><label>Type<select name="type"><option value="">Choose</option>${options(types,r.type)}</select></label><label>Amount (\u20b9)<input name="value" inputmode="decimal" value="${esc(r.value)}"></label><label>Note<input name="note" value="${esc(r.note)}"></label>${drafts.length>1?btn('remove','','close'):''}</div>`).join('')
+ preview()
 }
 const blank=()=>({date:day(),type:'Credit',name:customer,value:'',note:''})
 function save(){
  const known=new Set(rows.map(r=>r.id)),out=[]
  let skipped=0
- for(const d of drafts){
- const r=validate({id:d.id||crypto.randomUUID(),date:d.date,name:d.name.trim().replace(/\s+/g,' '),type:d.type,amount:money(d.value),note:d.note.trim()})
+ if($('#sheet')?.value.trim())throw Error('Review pasted rows first.')
+ for(const [i,d] of drafts.entries()){
+ if(emptyRow(d))continue
+ let r
+ try{r=record(d);r.id=d.id||crypto.randomUUID()}catch(e){$('.draft[data-index="'+i+'"] input').focus();throw Error('Row '+(i+1)+' - '+e.message)}
  if(!editing&&known.has(r.id)){
  const old=rows.find(a=>a.id===r.id)||out.find(a=>a.id===r.id)
  if(Object.keys(r).some(k=>old[k]!==r[k]))throw Error('An entry with this ID has different details. Resolve the conflicting entry before importing.')
@@ -106,9 +142,10 @@ function save(){
  }
  out.push(r);known.add(r.id)
  }
+ if(!out.length&&!skipped)throw Error('Enter at least one transaction.')
  persist(editing?rows.map(r=>r.id===out[0].id?out[0]:r):rows.concat(out))
  modal.close();if(skipped)alert(skipped+' identical records skipped.')
- if(page==='Statements'&&customer&&!names().includes(customer))customer=''
+ if(page==='Statements'&&customer&&(!names().includes(customer)||out.some(r=>key(r.name)!==key(customer))))customer=''
  if(out.some(r=>r.date<start||end&&r.date>end)){start=end=''}
  query=kind='';offset=0;render()
 }
@@ -184,6 +221,7 @@ function fail(e){
 document.oninput=e=>{
  const t=e.target
  if(t.closest('.draft'))drafts[t.closest('.draft').dataset.index][t.name]=t.value
+ if(t.closest('.draft'))preview()
  if(t.id==='search'){query=t.value;offset=0;const pos=t.selectionStart;render();$('#search').focus();$('#search').setSelectionRange(pos,pos)}
 }
 document.onchange=async e=>{
@@ -232,8 +270,10 @@ document.onclick=async e=>{
  if(!name)throw Error('Enter a name.')
  if(key(name)!==key(customer)&&names().some(n=>key(n)===key(name))&&!confirm('Merge both customer histories?'))return
  persist(rows.map(r=>key(r.name)===key(customer)?{...r,name}:r));customer=name;break}
- case 'add':return review([blank()])
- case 'more':drafts.push(blank());return draw()
+ case 'batch':return review(Array.from({length:3},()=>({...blank(),name:'',manual:true})))
+ case 'pasteRows':return pasteRows()
+ case 'add':return review([{...blank(),manual:true}])
+ case 'more':drafts.push({...blank(),manual:true,name:'',date:drafts.at(-1)?.date||day()});draw();$('.draft:last-child [name=name]').focus();return
  case 'remove':drafts.splice(t.closest('.draft').dataset.index,1);return draw()
  case 'save':return save()
  case 'delete':if(!confirm('Delete this transaction?'))return;persist(rows.filter(r=>r.id!==drafts[0].id));offset=0;break
