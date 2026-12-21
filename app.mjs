@@ -391,6 +391,7 @@ const visionVault=(()=>{
     try{r=await fetch(endpoint,{headers,signal,method:body?'POST':'GET',body:JSON.stringify(body),redirect:'error',referrerPolicy:'no-referrer'})}catch{throw Error(signal.aborted?'Timed out':'Connection or browser access failed')}
     if(r.ok)return r.json().catch(()=>{throw Error('Invalid response')})
     if(google&&[502,503,504].includes(r.status)&&i<2){await new Promise(resolve=>setTimeout(resolve,1000*(i+1)));continue}
+    if(n==='Groq'&&r.status===404)throw Error('Groq cannot find the vision model or your account lacks access (404). Check model access in Groq Console or select another provider.')
     throw Error(({400:'Check key, model and image',401:'Invalid key',403:'Access denied',429:'Quota or rate limit',503:'Service unavailable'})[r.status]||'HTTP '+r.status)
    }
   }
@@ -405,7 +406,7 @@ const visionVault=(()=>{
    if(r.status==='completed')text=r.output?.flatMap(m=>m.content||[]).find(p=>p.type==='output_text')?.text
   }else{
    const groq=n==='Groq'
-   const r=await call(groq?'https://api.groq.com/openai/v1/chat/completions':'https://openrouter.ai/api/v1/chat/completions',{model:groq?'qwen/qwen3.6-27b':'openrouter/free',messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}]})
+   const r=await call(groq?'https://api.groq.com/openai/v1/chat/completions':'https://openrouter.ai/api/v1/chat/completions',{model:groq?'qwen/qwen3.8-27b':'openrouter/free',messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}]})
    if(r.choices?.[0]?.finish_reason==='stop')text=r.choices[0].message.content
   }
   return (text||'').trim().replace(/^```(?:json)?/i,'').replace(/```$/,'')
