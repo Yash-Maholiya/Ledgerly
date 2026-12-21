@@ -53,3 +53,26 @@ body[data-layout=Compact] :is(td,th,.person){padding-block:7px}
 @media print{body[data-theme]{--ink:black;--panel:white;--bg:white;--muted:#333;--border:#ccc;color-scheme:light}aside,.show aside,header,.notice,main>:not(#statement),dialog{display:none!important}main,#statement{display:block;margin:0;padding:0;border:none;box-shadow:none}tr{break-inside:avoid}td,th{font-size:10pt;padding:7px}td:nth-child(3),th:nth-child(3){display:table-cell}.summary{grid-template-columns:repeat(4,1fr)}.tag{color:black!important}}
 
 details{padding:12px;background:var(--bg);border-radius:10px;margin-bottom:12px}summary{cursor:pointer;color:var(--green);font-weight:600}textarea{font:inherit;width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0}.stick{position:sticky;bottom:0;background:var(--panel);padding:10px 0;border-top:1px solid var(--border)}#preview{font-weight:600;color:var(--green)}.stick .actions{margin:10px 0 0;justify-content:space-between}#error{position:sticky;bottom:0;background:var(--panel)}header{flex-wrap:wrap;gap:10px}dialog:has(.draft){width:min(990px,96vw)}@media(max-width:740px){.stick{position:static}.draft label{font-size:12px}}
+.daily :is(th,td):not(:first-child){text-align:right}
+@media(max-width:740px){
+ .daily table,.daily tbody{display:block}
+ .daily thead{display:none}
+ .daily tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px 0;border-top:1px solid var(--border)}
+ .daily td,.daily td:nth-child(3){display:block;width:auto;padding:5px 2px;border:none}
+ .daily td:first-child{grid-column:1/3;font-size:14px}
+ .daily td:last-child{grid-column:3;grid-row:1;font-size:14px}
+ .daily td:nth-child(2){text-align:left}
+ .daily td:before{display:block;color:var(--muted);font-size:11px;font-weight:400}
+ .daily td:nth-child(2):before{content:"Opening"}
+ .daily td:nth-child(3):before{content:"Credit"}
+ .daily td:nth-child(4):before{content:"Debit"}
+ .daily td:last-child:before{content:"Balance left"}
+}
+.bookChoice{width:100%;margin:6px 0;overflow-wrap:anywhere}
+.book{overflow-wrap:anywhere}
+.selection{margin-top:14px}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--green);flex-shrink:0;cursor:pointer}
+.scanCheck{background:var(--bg);padding:14px;border-radius:12px;margin-bottom:15px}
+.scanCheck label.accept{display:flex;align-items:center;color:var(--ink)}
+.scanCheck canvas{max-height:55vh;object-fit:contain;cursor:auto}
+@media(max-width:740px){td:has([data-pick]) div{gap:3px}.selection button{padding:8px}}

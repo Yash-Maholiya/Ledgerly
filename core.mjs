@@ -23,9 +23,34 @@ export function statement(rows,start,end,name=''){
  const sum=totals(items)
  return {...sum,opening,closing:opening+sum.net,items}
 }
+// Walk backward from the closing balance, including days without transactions.
+export function dailyBalances(s,start,end,offset=0,limit=7){
+ const first=start||s.items[0]?.date,last=end||s.items.at(-1)?.date
+ if(!first||!last)return {days:[],count:0}
+ const ms=86400000, count=1+(Date.parse(last)-Date.parse(first))/ms
+ let i=s.items.length-1,closing=s.closing
+ const days=[]
+ for(let n=offset;n<Math.min(count,offset+limit);n++){
+  const date=new Date(Date.parse(last)-n*ms).toISOString().slice(0,10)
+  while(i>=0&&s.items[i].date>date){
+   const r=s.items[i--]
+   closing+=r.type==='Credit'?-r.amount:r.amount
+  }
+  const day={date,closing,Credit:0,Debit:0}
+  while(i>=0&&s.items[i].date===date){
+   const r=s.items[i--]
+   day[r.type]+=r.amount
+  }
+  day.opening=closing-day.Credit+day.Debit
+  days.push(day)
+  closing=day.opening
+ }
+ return {days,count}
+}
 export function csv(rows){
  const quote=x=>'"'+String(x).replace(/^[\s]*[=+@-]/,"'$&").replaceAll('"','""')+'"'
- return ['Date,Customer,Type,Amount,Note,ID',...rows.map(r=>[r.date,r.name,r.type,(r.amount/100).toFixed(2),r.note,r.id].map(quote).join(','))].join('\r\n')
+ const paired=rows.some(r=>r.alternate)
+ return ['Date,Customer,Type,Amount,Note,ID'+(paired?',Alternate':''),...rows.map(r=>[r.date,r.name,r.type,(r.amount/100).toFixed(2),r.note,r.id,...(paired?[r.alternate||'']:[])].map(quote).join(','))].join('\r\n')
 }
 export function parse(text){
  const lines=[];let row=[],s='',q=false
@@ -41,11 +66,14 @@ export function parse(text){
  const get=k=>a[h.indexOf(k)]||''
  const types=h.includes('amount')?[key(get('type'))]:['credit','debit'].filter(k=>get(k)&&Number(get(k))!==0)
  if(!types.length||a.length!==h.length)throw Error('Check CSV row '+(i+2))
- return types.map(t=>({date:get('date'),name:get('customer')||get('name'),type:t==='credit'?'Credit':t==='debit'?'Debit':'',value:get('amount')||get(t),note:get('note'),id:get('id')}))
+ return types.map(t=>({date:get('date'),name:get('customer')||get('name'),type:t==='credit'?'Credit':t==='debit'?'Debit':'',value:get('amount')||get(t),note:get('note'),id:get('id'),...(get('alternate')?{alternate:get('alternate')}:{})}))
  })
 }
 export function readLines(text,type,date){
  return text.split(/\n/).filter(s=>s.trim()).map(line=>{
+ line=line.replace(/[\u0966-\u096f]/g,d=>String(d.charCodeAt(0)-0x966)).trim()
+ const leading=line.match(/^[\u20b9]?\s*([\d,]+(?:\.\d{1,2})?)\s+(.+)$/)
+ if(leading)return {date,type,name:leading[2],value:leading[1],note:''}
  const m=line.trim().match(/^(.*?)\s*[\u20b9]?\s*([\d,]+(?:\.\d{1,2})?)$/)
  return {date,type,name:m?m[1].trim():line.trim(),value:m?m[2]:'',note:''}
  })
