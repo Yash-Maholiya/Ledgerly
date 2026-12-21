@@ -109,7 +109,7 @@ function pasteRows(){
   const parts=line.split('\t').map(s=>s.trim())
   const [name,kind,value,date,note='']=parts
   const type=types.find(t=>key(t)===key(kind||''))
-  const d={name,type,value,date:date||day(),note}
+  const d={name,type,value,date:date||batchDate(),note}
   if(parts.length<3||parts.length>5||!type)throw Error('Check pasted row '+(i+1)+'. Use separate columns for Customer, Type and Amount.')
   try{record(d)}catch{throw Error('Check the name, amount or YYYY-MM-DD date on pasted row '+(i+1))}
   return d
@@ -117,9 +117,10 @@ function pasteRows(){
  drafts=drafts.filter(d=>!emptyRow(d)).concat(added)
  $('#sheet').value='';$('#pasteBox').open=false;$('#error').textContent='';draw()
 }
-function review(a,edit=false){
+function batchDate(){return document.querySelector('#batchDate')?.value??day()}
+function review(a,edit=false,batch=false){
  drafts=a;editing=edit
- open(edit?'Edit transaction':a.length===1?'Review transaction':'Bulk entry',`<p>${demo?'Sample ledger \u00b7 ':''}Credit adds money. Debit subtracts it. Check every field before saving.</p>${edit?'':`<details id="pasteBox"><summary>Paste from Excel or Google Sheets</summary><p>Copy rows without headings in this order. Customer, Credit or Debit, Amount, optional Date (YYYY-MM-DD) and Note. Missing dates use today.</p><textarea id="sheet" rows="4" aria-label="Spreadsheet rows" placeholder="Maya Traders&#9;Credit&#9;1250&#10;Rahul&#9;Debit&#9;500"></textarea><button data-a="pasteRows">Review pasted rows</button></details>`}<div id="drafts"></div><div class="stick"><div id="preview" aria-live="polite"></div><div class="actions">${edit?btn('delete','Delete','','red'):btn('more','Add row','plus')}${btn('save',edit?'Save changes':'Save all transactions','','primary')}</div></div>`)
+ open(edit?'Edit transaction':a.length===1?'Review transaction':'Bulk entry',`<p>${demo?'Sample ledger \u00b7 ':''}Credit adds money. Debit subtracts it. Check every field before saving.</p>${edit?'':`${batch?`<div class="actions"><label>Batch date<input id="batchDate" type="date" required value="${a[0].date}"></label><span>Changing this date updates every row. You can edit individual dates below.</span></div>`:''}<details id="pasteBox"><summary>Paste from Excel or Google Sheets</summary><p>Copy rows without headings in this order. Customer, Credit or Debit, Amount, optional Date (YYYY-MM-DD) and Note. Missing dates use ${batch?'the batch date':'today'}.</p><textarea id="sheet" rows="4" aria-label="Spreadsheet rows" placeholder="Maya Traders&#9;Credit&#9;1250&#10;Rahul&#9;Debit&#9;500"></textarea><button data-a="pasteRows">Review pasted rows</button></details>`}<div id="drafts"></div><div class="stick"><div id="preview" aria-live="polite"></div><div class="actions">${edit?btn('delete','Delete','','red'):btn('more','Add row','plus')}${btn('save',edit?'Save changes':'Save all transactions','','primary')}</div></div>`)
  draw()
 }
 function draw(){
@@ -128,6 +129,7 @@ function draw(){
 }
 const blank=()=>({date:day(),type:'Credit',name:customer,value:'',note:''})
 function save(){
+ if(!batchDate())throw Error('Choose a batch date.')
  const known=new Set(rows.map(r=>r.id)),out=[]
  let skipped=0
  if($('#sheet')?.value.trim())throw Error('Review pasted rows first.')
@@ -146,7 +148,10 @@ function save(){
  persist(editing?rows.map(r=>r.id===out[0].id?out[0]:r):rows.concat(out))
  modal.close();if(skipped)alert(skipped+' identical records skipped.')
  if(page==='Statements'&&customer&&(!names().includes(customer)||out.some(r=>key(r.name)!==key(customer))))customer=''
- if(out.some(r=>r.date<start||end&&r.date>end)){start=end=''}
+ if(out.some(r=>r.date<start||end&&r.date>end)){
+  if($('#batchDate')&&out.every(r=>r.date===out[0].date))start=end=out[0].date
+  else start=end=''
+ }
  query=kind='';offset=0;render()
 }
 function scan(){
@@ -221,6 +226,11 @@ function fail(e){
 document.oninput=e=>{
  const t=e.target
  if(t.closest('.draft'))drafts[t.closest('.draft').dataset.index][t.name]=t.value
+ if(t.id==='batchDate'){
+  for(const d of drafts)d.date=t.value
+  for(const input of document.querySelectorAll('.draft [name=date]'))input.value=t.value
+  preview()
+ }
  if(t.closest('.draft'))preview()
  if(t.id==='search'){query=t.value;offset=0;const pos=t.selectionStart;render();$('#search').focus();$('#search').setSelectionRange(pos,pos)}
 }
@@ -270,10 +280,10 @@ document.onclick=async e=>{
  if(!name)throw Error('Enter a name.')
  if(key(name)!==key(customer)&&names().some(n=>key(n)===key(name))&&!confirm('Merge both customer histories?'))return
  persist(rows.map(r=>key(r.name)===key(customer)?{...r,name}:r));customer=name;break}
- case 'batch':return review(Array.from({length:3},()=>({...blank(),name:'',manual:true})))
+ case 'batch':return review(Array.from({length:3},()=>({...blank(),name:'',date:start&&start===end?start:day(),manual:true})),false,true)
  case 'pasteRows':return pasteRows()
  case 'add':return review([{...blank(),manual:true}])
- case 'more':drafts.push({...blank(),manual:true,name:'',date:drafts.at(-1)?.date||day()});draw();$('.draft:last-child [name=name]').focus();return
+ case 'more':drafts.push({...blank(),manual:true,name:'',date:$('#batchDate')?batchDate():(drafts.at(-1)?.date||day())});draw();$('.draft:last-child [name=name]').focus();return
  case 'remove':drafts.splice(t.closest('.draft').dataset.index,1);return draw()
  case 'save':return save()
  case 'delete':if(!confirm('Delete this transaction?'))return;persist(rows.filter(r=>r.id!==drafts[0].id));offset=0;break
