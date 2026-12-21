@@ -292,7 +292,7 @@ function scanMode(){
  $('canvas').style.touchAction=local?'none':'auto'
  $('#recipient').textContent=grok?'Grok (xAI)':'Google Gemini'
  $('#keyLabel').textContent=helper?'Helper pairing code':grok?'Grok API key':'Gemini API key'
- $('#keyHelp').textContent=helper?'Run grok_helper.py on this computer. Enter the pairing code it prints. Allow local network access if asked.':'The key is used in this browser for one request and is not saved by Ledgerly.'
+ $('#keyHelp').textContent=helper?'Run grok_helper.py on this computer. Enter the pairing code it prints. Allow local network access if asked.':'The key is used in this browser for one scan and is not saved by Ledgerly.'+(grok?'':' Gemini may retry twice if temporarily unavailable.')
  $('[data-a=vision]').textContent=grok?'Send photo to Grok':'Send photo to Gemini'
 }
 function readPage(text){
@@ -323,7 +323,8 @@ async function handwriting(button){
  const mode=$('#scanner').value,helper=mode==='grok'&&$('#route').value==='private'
  if(!token)throw Error('Enter your '+$('#keyLabel').textContent+' or choose From chat.')
  if(helper&&!/^[0-9a-f]{16}$/.test(token))throw Error('Use the pairing code shown by the helper.')
- if((mode==='gemini'&&token.startsWith('xai-'))||(mode==='grok'&&token.startsWith('AIza')))throw Error('This key appears to belong to the other provider. Check the scanner selection.')
+ if(/[\s*]|&#|&amp;/.test(token))throw Error('This looks like a masked or formatted key. Copy the original key directly from your provider.')
+ if((mode==='gemini'&&token.startsWith('xai-'))||(mode==='grok'&&/^(AIza|AQ\.)/.test(token)))throw Error('This key appears to belong to the other provider. Check the scanner selection.')
  input.value='';button.disabled=true;status.textContent='Reading handwriting…'
  const base='https://generativelanguage.googleapis.com/v1beta/models'
  const headers={'x-goog-api-key':token,'Content-Type':'application/json'}
@@ -333,11 +334,6 @@ async function handwriting(button){
  const cancel=()=>controller.abort()
  modal.addEventListener('close',cancel,{once:true})
  try{
-  const request=async (url,options={})=>{
-   const response=await fetch(url,{...options,headers,signal:controller.signal,redirect:'error',cache:'no-store'})
-   if(!response.ok)throw Error('Gemini request failed ('+response.status+'). Check your key and quota or use From chat.')
-   return response.json()
-  }
   if(mode==='grok'){
    const canvas=document.createElement('canvas'),scale=Math.min(1,2200/Math.max(img.width,img.height))
    canvas.width=img.width*scale;canvas.height=img.height*scale
@@ -358,6 +354,26 @@ async function handwriting(button){
    if(!text||result.status==='incomplete')throw Error('Grok did not return a complete transcription. Try a clearer photo.')
    if(modal.open&&button.isConnected&&img===photo)readPage(text)
    return
+  }
+  const request=async (url,options={})=>{
+   for(let attempt=0;attempt<=2;attempt++){
+    if(!modal.open||!button.isConnected||img!==photo)throw new DOMException('Cancelled','AbortError')
+    const response=await fetch(url,{...options,headers,signal:controller.signal,redirect:'error',cache:'no-store'})
+    if(response.ok)return response.json()
+    const code=response.status
+    if([502,503,504].includes(code)){
+     const delay=Math.max(Number(response.headers.get('Retry-After'))||0,2**(attempt+1))
+     if(attempt<2&&delay<=15){
+      status.textContent='Gemini is temporarily unavailable ('+code+'). Retrying in '+delay+' seconds ('+(attempt+1)+'/2)...'
+      await new Promise(resolve=>setTimeout(resolve,delay*1000+Math.random()*300))
+      status.textContent='Retrying Gemini...'
+      continue
+     }
+     throw Error('Gemini is temporarily unavailable ('+code+'). Your photo is still here. Retry later with your key or choose another scanner.')
+    }
+    const reason={400:'Check your key and image format.',401:'Check your API key.',403:'Check key restrictions and model access.',429:'Rate or quota limit reached. Wait before retrying and check your usage.'}
+    throw Error('Gemini request failed ('+code+'). '+(reason[code]||'Try again later or use From chat.'))
+   }
   }
   const list=await request(base+'?pageSize=100')
   const model=list.models?.filter(m=>/^models\/gemini-\d+(?:\.\d+)?-flash$/.test(m.name)&&m.supportedGenerationMethods?.includes('generateContent')).sort((a,b)=>b.name.localeCompare(a.name,'en',{numeric:true}))[0]
