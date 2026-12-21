@@ -259,17 +259,41 @@ function scan(){
  photo?.close();photo=null;boxes={}
  open('Scan records',`<p>Choose a cashbook photo. You can check and edit every row before saving.</p>
  <div class="actions"><label class="button">Camera<input hidden type="file" accept="image/*" capture="environment" id="camera"></label><label class="button">Choose photo<input hidden type="file" accept="image/*" id="photo"></label></div>
+ <label>Scanner<select id="scanner"><option value="grok">Grok AI</option><option value="gemini">Gemini AI</option><option value="local">On-device OCR</option><option value="chat">From chat</option></select></label>
  <div id="crop" hidden>
- <details open><summary>Hindi handwriting · Full page</summary>
- <p>Left is Credit and right is Debit. Sending the entire photo to Google Gemini uses your API quota and may incur charges. Ledgerly does not store your key.</p>
- <label>Gemini API key<input id="visionKey" type="password" autocomplete="off" spellcheck="false"></label>
- ${btn('vision','Send photo to Gemini','Scan','primary')}<p id="visionStatus" role="status"></p></details>
- <p>For on-device OCR, draw a box around each column and choose its type before drawing. Best for printed text.</p>
- <div class="actions"><select id="region">${options(types)}</select>${btn('clear','Clear selected box')}<input id="scanDate" type="date" value="${day()}"></div><canvas></canvas>
- <div class="actions">${btn('extract','Read selected areas','Scan')}${btn('manual','Enter manually')}</div>
- <p id="status">Hindi and English · Internet required to load on-device OCR.</p></div>
- <details><summary>From chat · No API key</summary><p>Send this prompt with your photo in a chat, then paste the JSON result below.</p>
- <textarea readonly rows="5" onclick="this.select()">${esc(instructions)}</textarea><label>Chat result<textarea id="scanJson" rows="5"></textarea></label>${btn('readJson','Review entries')}</details>`)
+ <section id="cloudScan">
+ <p>Hindi handwriting · Left is Credit and right is Debit. The full photo goes to <strong id="recipient">Grok (xAI)</strong>. API charges may apply.</p>
+ <label id="connection">Connection<select id="route"><option value="direct">Use a key for this scan</option><option value="private">Private laptop helper</option></select></label>
+ <p id="keyHelp">Ledgerly clears the key when you send the photo. Use only on a trusted device.</p>
+ <div id="helperLink" hidden><a href="./grok_helper.py" download>Download Python helper</a><p>In Downloads, run <code>python grok_helper.py</code> and enter the key in that terminal.</p></div>
+ <label><span id="keyLabel">Grok API key</span><input id="visionKey" type="password" autocomplete="off" spellcheck="false"></label>
+ ${btn('vision','Send photo to Grok','Scan','primary')}<p id="visionStatus" role="status"></p></section>
+ <section id="localScan" hidden><p>Draw a box around each column. Select its type before drawing. Best for printed text.</p>
+ <div class="actions"><select id="region">${options(types)}</select>${btn('clear','Clear selected box')}<input id="scanDate" type="date" value="${day()}"></div></section>
+ <canvas></canvas>
+ <div class="actions"><span id="localRead" hidden>${btn('extract','Read selected areas','Scan')}</span>${btn('manual','Enter manually')}</div>
+ <p id="status" hidden>Hindi and English · Internet required to load on-device OCR.</p></div>
+ <section id="chatScan" hidden><p>Send this prompt with your photo in a chat, then paste the JSON result below.</p>
+ <textarea readonly rows="5" onclick="this.select()">${esc(instructions)}</textarea><label>Chat result<textarea id="scanJson" rows="5"></textarea></label>${btn('readJson','Review entries')}</section>`)
+ if(location.origin!=='https://yash-maholiya.github.io')$('#route').querySelector('[value=private]').remove()
+ $('#scanner').onchange=$('#route').onchange=scanMode
+ scanMode()
+}
+function scanMode(){
+ const mode=$('#scanner').value,local=mode==='local',grok=mode==='grok',helper=grok&&$('#route').value==='private'
+ $('#visionKey').value=''
+ $('#error').textContent=''
+ $('#helperLink').hidden=!helper
+ $('#connection').hidden=!grok
+ $('#connection').style.display=grok&&$('#route').options.length>1?'grid':'none'
+ $('#cloudScan').hidden=local||mode==='chat'
+ $('#chatScan').hidden=mode!=='chat'
+ for(const id of ['localScan','localRead','status'])$('#'+id).hidden=!local
+ $('canvas').style.touchAction=local?'none':'auto'
+ $('#recipient').textContent=grok?'Grok (xAI)':'Google Gemini'
+ $('#keyLabel').textContent=helper?'Helper pairing code':grok?'Grok API key':'Gemini API key'
+ $('#keyHelp').textContent=helper?'Run grok_helper.py on this computer. Enter the pairing code it prints. Allow local network access if asked.':'The key is used in this browser for one request and is not saved by Ledgerly.'
+ $('[data-a=vision]').textContent=grok?'Send photo to Grok':'Send photo to Gemini'
 }
 function readPage(text){
  let data
@@ -296,11 +320,16 @@ function readPage(text){
 }
 async function handwriting(button){
  const input=$('#visionKey'),token=input.value.trim(),status=$('#visionStatus'),img=photo
- if(!token)throw Error('Enter your Gemini API key or use From chat below.')
+ const mode=$('#scanner').value,helper=mode==='grok'&&$('#route').value==='private'
+ if(!token)throw Error('Enter your '+$('#keyLabel').textContent+' or choose From chat.')
+ if(helper&&!/^[0-9a-f]{16}$/.test(token))throw Error('Use the pairing code shown by the helper.')
+ if((mode==='gemini'&&token.startsWith('xai-'))||(mode==='grok'&&token.startsWith('AIza')))throw Error('This key appears to belong to the other provider. Check the scanner selection.')
  input.value='';button.disabled=true;status.textContent='Reading handwriting…'
  const base='https://generativelanguage.googleapis.com/v1beta/models'
  const headers={'x-goog-api-key':token,'Content-Type':'application/json'}
  const controller=new AbortController()
+ const controls=[...modal.querySelectorAll('select,input[type=file],[data-a=manual]')]
+ controls.forEach(el=>el.disabled=true)
  const cancel=()=>controller.abort()
  modal.addEventListener('close',cancel,{once:true})
  try{
@@ -308,6 +337,27 @@ async function handwriting(button){
    const response=await fetch(url,{...options,headers,signal:controller.signal,redirect:'error',cache:'no-store'})
    if(!response.ok)throw Error('Gemini request failed ('+response.status+'). Check your key and quota or use From chat.')
    return response.json()
+  }
+  if(mode==='grok'){
+   const canvas=document.createElement('canvas'),scale=Math.min(1,2200/Math.max(img.width,img.height))
+   canvas.width=img.width*scale;canvas.height=img.height*scale
+   canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
+   const image_url=canvas.toDataURL('image/jpeg',0.95)
+   const body={model:'grok-4.7',store:false,input:[{role:'user',content:[{type:'input_image',image_url,detail:'high'},{type:'input_text',text:instructions}]}]}
+   const url=helper?'http://127.0.0.1:4181/scan':'https://api.grok.com/v1/responses'
+   let response
+   try{
+    response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'})
+   }catch(e){
+    if(controller.signal.aborted)return
+    throw Error(helper?'Cannot reach the helper. Start it on this computer and allow local access.':'Cannot reach Grok from this browser. Check your connection or use the private laptop helper.')
+   }
+   if(!response.ok)throw Error('Grok scan failed ('+response.status+'). '+(response.status===429?'Check your quota and retry later.':helper?'Check the pairing code and helper terminal.':'Check key, credits and model access.'))
+   const result=await response.json()
+   const text=result.output?.filter(o=>o.type==='message').flatMap(o=>o.content||[]).filter(p=>p.type==='output_text').map(p=>p.text).join('')
+   if(!text||result.status==='incomplete')throw Error('Grok did not return a complete transcription. Try a clearer photo.')
+   if(modal.open&&button.isConnected&&img===photo)readPage(text)
+   return
   }
   const list=await request(base+'?pageSize=100')
   const model=list.models?.filter(m=>/^models\/gemini-\d+(?:\.\d+)?-flash$/.test(m.name)&&m.supportedGenerationMethods?.includes('generateContent')).sort((a,b)=>b.name.localeCompare(a.name,'en',{numeric:true}))[0]
@@ -319,7 +369,7 @@ async function handwriting(button){
   const body={contents:[{parts:[{text:instructions},{inline_data:{mime_type:'image/jpeg',data}}]}],generationConfig:{responseMimeType:'application/json'}}
   const result=await request(base+'/'+model.name.slice(7)+':generateContent',{method:'POST',body:JSON.stringify(body)})
   if(modal.open&&button.isConnected&&img===photo)readPage(result.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text).join('')||'')
- }finally{modal.removeEventListener('close',cancel);button.disabled=false;status.textContent=''}
+ }finally{controls.forEach(el=>el.disabled=false);modal.removeEventListener('close',cancel);button.disabled=false;status.textContent=''}
 }
 let photo,boxes={}
 async function picture(file){
@@ -340,7 +390,7 @@ async function picture(file){
  paint()
  const point=e=>{const r=c.getBoundingClientRect();return [Math.max(0,Math.min(c.width,(e.clientX-r.left)*c.width/r.width)),Math.max(0,Math.min(c.height,(e.clientY-r.top)*c.height/r.height))]}
  let origin
- c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);origin=point(e)}
+ c.onpointerdown=e=>{if($('#scanner').value!=='local')return;c.setPointerCapture(e.pointerId);origin=point(e)}
  c.onpointermove=e=>{if(!origin)return;const [x,y]=point(e),[a,b]=origin;boxes[$('#region').value]=[Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)];paint()}
  c.onpointerup=c.onpointercancel=()=>origin=null
  $('[data-a=clear]').onclick=()=>{delete boxes[$('#region').value];paint()}
